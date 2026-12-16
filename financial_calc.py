@@ -224,7 +224,7 @@ def anonymize_text(text: str, company_names: Optional[List[str]] = None) -> str:
                 masked = re.sub(re.escape(name), "[SIRKET_ADI]", masked, flags=re.IGNORECASE)
 
     masked = re.sub(
-        r"\b[A-ZÇĞİÖŞÜ][A-ZÇĞİÖŞÜa-zçğıöşü0-9 \t\.\-&]{2,80}[ \t]+(?:SANAYİ VE TİCARET[ \t]+)?(?:ANONİM ŞİRKETİ|LİMİTED ŞİRKETİ|A\.Ş\.|LTD\.[ \t]*ŞTİ\.|SANAYİ VE TİCARET(?:[ \t]+A\.Ş\.)?)(?:[ \t]+VE BAĞLI ORTAKLIĞI)?",
+        r"\b(?:[A-ZÇĞİÖŞÜ][A-Za-zÇĞİÖŞÜçğıöşü0-9\.\-&]*[ \t\.]+){1,8}(?:A\.Ş\.|ANONİM ŞİRKETİ|LTD\.[ \t]*ŞTİ\.|LİMİTED ŞİRKETİ)(?:[ \t]+VE[ \t]+BAĞLI[ \t]+ORTAKLIĞI)?",
         "[SIRKET_ADI]",
         masked,
         flags=re.IGNORECASE,

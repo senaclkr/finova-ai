@@ -318,7 +318,7 @@ def ask_question(payload: AskRequest) -> Dict[str, Any]:
         if saw_overload:
             raise HTTPException(
                 status_code=503,
-                detail="Google Gemini sunucuları şu an geçici olarak yoğun (503). Lütfen 10 saniye bekleyip soruyu tekrar gönderin.",
+                detail="Google Gemini sunucuları şu an geçici olarak yoğun (503). Lütfen 10 saniye bekleyip tekrar deneyin.",
             )
         raise HTTPException(
             status_code=502,

@@ -40,9 +40,9 @@ def _tokenize_tr(text: str) -> List[str]:
         if len(tok) < 2 or tok in TR_STOPWORDS:
             continue
         tokens.append(tok)
-        # Hafif Turkce ek toleransi icin 6+ karakterli kelimelerin ilk 5 karakterlik koku eklenir
-        if len(tok) >= 6 and not tok.isdigit():
-            tokens.append(tok[:5])
+        # Hafif Turkce ek toleransi icin 5+ karakterli kelimelerin ilk 4 karakterlik koku eklenir
+        if len(tok) >= 5 and not tok.isdigit():
+            tokens.append(tok[:4])
     return tokens
 
 
@@ -264,24 +264,36 @@ class RAGEngine:
             cleaned_page = _clean_preserving_newlines(raw_text)
             masked_page = anonymize_text(cleaned_page, company_names=company_names)
 
-            # Sayfa basindaki veya icindeki NOT basligini yakala
-            page_headers = NOTE_HEADER_RE.findall(masked_page)
-            if page_headers:
-                active_note_title = re.sub(r"[ \t]+", " ", page_headers[0]).strip()
+            is_toc_page = "icindekiler" in normalize_tr(masked_page)
+
+            # Icındekiler sayfasinda note_title guncellemesi YAPMA
+            if not is_toc_page:
+                page_headers = NOTE_HEADER_RE.findall(masked_page)
+                if page_headers:
+                    active_note_title = re.sub(r"[ \t]+", " ", page_headers[0]).strip()
 
             pieces = _chunk_text(masked_page, chunk_size=chunk_size, overlap=overlap)
             for piece in pieces:
-                chunk_headers = NOTE_HEADER_RE.findall(piece)
-                if chunk_headers:
-                    active_note_title = re.sub(r"[ \t]+", " ", chunk_headers[-1]).strip()
+                if not is_toc_page:
+                    chunk_headers = NOTE_HEADER_RE.findall(piece)
+                    if chunk_headers:
+                        active_note_title = re.sub(r"[ \t]+", " ", chunk_headers[-1]).strip()
+
+                chunk_note_title = "" if is_toc_page else active_note_title
+                header_prefix = (
+                    f"[{chunk_note_title} | Sayfa {page_num}]\n"
+                    if chunk_note_title
+                    else f"[Sayfa {page_num}]\n"
+                )
 
                 new_chunks.append(
                     {
+                        "chunk_id": chunk_idx,
                         "chunk_index": chunk_idx,
                         "page": page_num,
-                        "note_title": active_note_title,
+                        "note_title": chunk_note_title,
                         "source_file": display_name,
-                        "text": piece,
+                        "text": f"{header_prefix}{piece}",
                     }
                 )
                 chunk_idx += 1
@@ -348,15 +360,17 @@ class RAGEngine:
 
             if page_counts[page] >= 2:
                 continue
-            if note_key and note_counts[note_key] >= 3:
+            if note_key and note_counts[note_key] >= 4:
                 continue
 
             page_counts[page] += 1
             if note_key:
                 note_counts[note_key] += 1
+            cid = chunk.get("chunk_id", chunk.get("chunk_index", idx))
             results.append(
                 {
-                    "chunk_index": chunk.get("chunk_index", idx),
+                    "chunk_id": cid,
+                    "chunk_index": cid,
                     "page": page,
                     "note_title": note_title,
                     "source_file": chunk.get("source_file"),
@@ -365,6 +379,7 @@ class RAGEngine:
                 }
             )
 
+        results.sort(key=lambda x: (x.get("page") or 0, x.get("chunk_id", 0)))
         return results
 
 
