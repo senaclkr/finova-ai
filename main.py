@@ -257,37 +257,69 @@ def ask_question(payload: AskRequest) -> Dict[str, Any]:
     answer_text = ""
     used_model = ""
     last_error: Optional[Exception] = None
+    backoff_delays = [2, 4, 6]
+    backoff_idx = 0
+    saw_overload = False
 
     for model_name in fallback_models:
-        for attempt in range(2):
-            try:
-                response = client.models.generate_content(
-                    model=model_name,
-                    contents=user_prompt,
-                    config=types.GenerateContentConfig(
-                        system_instruction=SYSTEM_PROMPT,
-                        temperature=0.1,
-                    ),
-                )
-                answer_text = (response.text or "").strip()
-                used_model = model_name
-                break
-            except Exception as exc:
-                last_error = exc
-                err_str = str(exc)
-                if "503" in err_str or "429" in err_str or "UNAVAILABLE" in err_str or "RESOURCE_EXHAUSTED" in err_str:
-                    time.sleep(1.5)
-                    continue
-                if "404" in err_str or "NOT_FOUND" in err_str:
-                    break
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"Gemini API hatası ({model_name}): {exc}",
-                ) from exc
-        if used_model:
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.1,
+                ),
+            )
+            answer_text = (response.text or "").strip()
+            used_model = model_name
             break
+        except Exception as exc:
+            last_error = exc
+            err_str = str(exc)
+            if (
+                "503" in err_str
+                or "429" in err_str
+                or "UNAVAILABLE" in err_str
+                or "RESOURCE_EXHAUSTED" in err_str
+            ):
+                saw_overload = True
+                if backoff_idx < len(backoff_delays):
+                    time.sleep(backoff_delays[backoff_idx])
+                    backoff_idx += 1
+                continue
+            if "404" in err_str or "NOT_FOUND" in err_str:
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail=f"Gemini API hatası ({model_name}): {exc}",
+            ) from exc
+
+    # Tum modeller 503/429 verdiyse son bir kez en guncel modelle tekrar dene
+    if not used_model and saw_overload and fallback_models:
+        if backoff_idx < len(backoff_delays):
+            time.sleep(backoff_delays[backoff_idx])
+        final_model = fallback_models[-1]
+        try:
+            response = client.models.generate_content(
+                model=final_model,
+                contents=user_prompt,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_PROMPT,
+                    temperature=0.1,
+                ),
+            )
+            answer_text = (response.text or "").strip()
+            used_model = final_model
+        except Exception as exc:
+            last_error = exc
 
     if not used_model:
+        if saw_overload:
+            raise HTTPException(
+                status_code=503,
+                detail="Google Gemini sunucuları şu an geçici olarak yoğun (503). Lütfen 10 saniye bekleyip soruyu tekrar gönderin.",
+            )
         raise HTTPException(
             status_code=502,
             detail=f"Gemini API hatası (tüm yedek modeller denendi): {last_error}",

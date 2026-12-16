@@ -336,20 +336,29 @@ class RAGEngine:
 
         results: List[Dict[str, Any]] = []
         page_counts: Counter = Counter()
+        note_counts: Counter = Counter()
 
         for score, idx in scored:
             if len(results) >= top_k:
                 break
             chunk = self.chunks[idx]
             page = chunk.get("page")
+            note_title = chunk.get("note_title", "") or ""
+            note_key = normalize_tr(note_title) if note_title else ""
+
             if page_counts[page] >= 2:
                 continue
+            if note_key and note_counts[note_key] >= 3:
+                continue
+
             page_counts[page] += 1
+            if note_key:
+                note_counts[note_key] += 1
             results.append(
                 {
                     "chunk_index": chunk.get("chunk_index", idx),
                     "page": page,
-                    "note_title": chunk.get("note_title", ""),
+                    "note_title": note_title,
                     "source_file": chunk.get("source_file"),
                     "text": chunk.get("text", ""),
                     "score": round(score, 4),
