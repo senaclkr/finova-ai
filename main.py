@@ -1,5 +1,6 @@
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -80,7 +81,7 @@ def _parse_company_names(raw: str) -> List[str]:
 
 class AskRequest(BaseModel):
     question: str
-    top_k: int = 5
+    top_k: int = 8
     company_names: Optional[List[str]] = None
 
 
@@ -95,6 +96,7 @@ def health_check() -> Dict[str, Any]:
         "pdf_file": session_state.get("pdf_file"),
         "indexed_chunks": rag_engine.chunk_count,
         "mongo_connected": rag_engine.mongo_connected,
+        "mongo_error": rag_engine.mongo_error,
         "gemini_api_key_set": bool(gemini_key),
         "company_names": session_state.get("company_names", []),
     }
@@ -109,6 +111,7 @@ def get_state() -> Dict[str, Any]:
         "company_names": session_state.get("company_names", []),
         "indexed_chunks": rag_engine.chunk_count,
         "mongo_connected": rag_engine.mongo_connected,
+        "mongo_error": rag_engine.mongo_error,
     }
 
 
@@ -215,12 +218,15 @@ def ask_question(payload: AskRequest) -> Dict[str, Any]:
     )
     masked_question = anonymize_text(question, company_names=active_names)
 
-    top_k = max(1, min(payload.top_k, 10))
+    top_k = max(1, min(payload.top_k, 12))
     sources = rag_engine.search(masked_question, top_k=top_k)
 
     if sources:
         rag_context = "\n\n".join(
-            f"[Sayfa {src['page']}]\n{src['text']}" for src in sources
+            f"[Sayfa {src['page']}"
+            + (f" | {src['note_title']}" if src.get("note_title") else "")
+            + f"]\n{src['text']}"
+            for src in sources
         )
     else:
         rag_context = "Yüklenmiş veya soruyla eşleşen finansal dipnot parçası bulunmuyor."
@@ -237,30 +243,63 @@ def ask_question(payload: AskRequest) -> Dict[str, Any]:
         rag_context=rag_context,
     )
 
-    model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
+    fallback_models = [
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+        "gemini-3.5-flash-lite",
+    ]
+    env_model = os.getenv("GEMINI_MODEL", "").strip()
+    if env_model:
+        fallback_models = [env_model] + [m for m in fallback_models if m != env_model]
 
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model_name,
-            contents=user_prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM_PROMPT,
-                temperature=0.1,
-            ),
-        )
-        answer_text = (response.text or "").strip()
-        if not answer_text:
-            answer_text = "Modelden boş yanıt döndü."
-    except Exception as exc:
+    client = genai.Client(api_key=api_key)
+    answer_text = ""
+    used_model = ""
+    last_error: Optional[Exception] = None
+
+    for model_name in fallback_models:
+        for attempt in range(2):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=user_prompt,
+                    config=types.GenerateContentConfig(
+                        system_instruction=SYSTEM_PROMPT,
+                        temperature=0.1,
+                    ),
+                )
+                answer_text = (response.text or "").strip()
+                used_model = model_name
+                break
+            except Exception as exc:
+                last_error = exc
+                err_str = str(exc)
+                if "503" in err_str or "429" in err_str or "UNAVAILABLE" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                    time.sleep(1.5)
+                    continue
+                if "404" in err_str or "NOT_FOUND" in err_str:
+                    break
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Gemini API hatası ({model_name}): {exc}",
+                ) from exc
+        if used_model:
+            break
+
+    if not used_model:
         raise HTTPException(
             status_code=502,
-            detail=f"Gemini API hatası: {exc}",
-        ) from exc
+            detail=f"Gemini API hatası (tüm yedek modeller denendi): {last_error}",
+        )
+
+    if not answer_text:
+        answer_text = "Modelden boş yanıt döndü."
 
     return {
         "answer": answer_text,
         "masked_question": masked_question,
+        "model": used_model,
         "sources": sources,
     }
 

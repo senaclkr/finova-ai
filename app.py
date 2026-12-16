@@ -71,7 +71,7 @@ def send_question(question: str) -> None:
         try:
             resp = requests.post(
                 f"{API_BASE_URL}/ask",
-                json={"question": question, "top_k": 5},
+                json={"question": question, "top_k": 8},
                 timeout=90,
             )
             if resp.status_code == 200:
@@ -175,6 +175,7 @@ with st.sidebar:
         fin_ok = health.get("financial_loaded", False)
         chunks = health.get("indexed_chunks", 0)
         mongo_ok = health.get("mongo_connected", False)
+        mongo_error = health.get("mongo_error")
         gemini_ok = health.get("gemini_api_key_set", False)
 
         st.markdown(f"- **Finansal Tablo:** {'🟢 Yüklü' if fin_ok else '⚪ Yüklenmedi'}")
@@ -183,9 +184,12 @@ with st.sidebar:
         st.markdown(f"- **İndeksli Dipnot:** {'🟢' if chunks > 0 else '⚪'} **{chunks}** parça")
         if health.get("pdf_file"):
             st.caption(f"  ↳ `{health['pdf_file']}`")
-        st.markdown(
-            f"- **Depolama:** {'🟢 MongoDB Atlas' if mongo_ok else '🟡 Yerel Önbellek (rag_cache.json)'}"
-        )
+        if mongo_ok:
+            st.markdown("- **Depolama:** 🟢 MongoDB Atlas (Bağlı)")
+        else:
+            st.markdown("- **Depolama:** 🟡 Yerel Önbellek (rag_cache.json)")
+            if mongo_error:
+                st.caption(f"  ↳ MongoDB hatası: `{mongo_error}`")
         st.markdown(
             f"- **Gemini API Anahtarı:** {'🟢 Tanımlı' if gemini_ok else '🔴 Eksik (.env kontrol edin)'}"
         )
@@ -249,7 +253,9 @@ for msg in st.session_state.messages:
                         for i, src in enumerate(sources, start=1):
                             page = src.get("page", "?")
                             score = src.get("score", 0)
-                            st.markdown(f"**{i}. Sayfa {page}** _(Skor: {score})_")
+                            note_title = src.get("note_title", "")
+                            title_suffix = f" — {note_title}" if note_title else ""
+                            st.markdown(f"**{i}. Sayfa {page}{title_suffix}** _(Skor: {score})_")
                             st.write(src.get("text", ""))
                             if i < len(sources):
                                 st.divider()
