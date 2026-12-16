@@ -40,9 +40,13 @@ def _tokenize_tr(text: str) -> List[str]:
         if len(tok) < 2 or tok in TR_STOPWORDS:
             continue
         tokens.append(tok)
-        # Hafif Turkce ek toleransi icin 5+ karakterli kelimelerin ilk 4 karakterlik koku eklenir
+        # Hafif Turkce etken/edilgen ek toleransi icin 4+ karakterli kelimelerin ilk 3-4 karakterlik koku eklenir
         if len(tok) >= 5 and not tok.isdigit():
             tokens.append(tok[:4])
+        if len(tok) >= 4 and not tok.isdigit():
+            tokens.append(tok[:3])
+        if tok.startswith("alin"):
+            tokens.append("alim")
     return tokens
 
 
@@ -55,8 +59,8 @@ def _clean_preserving_newlines(text: str) -> str:
     return cleaned.strip()
 
 
-def _chunk_text(text: str, chunk_size: int = 1100, overlap: int = 200) -> List[str]:
-    """Satir sonlarini koruyarak metni ~1100 karakterlik, 200 karakter ortusmeli parcalara boler."""
+def _chunk_text(text: str, chunk_size: int = 1800, overlap: int = 250) -> List[str]:
+    """Satir sonlarini koruyarak metni ~1800 karakterlik, 250 karakter ortusmeli parcalara boler."""
     cleaned = _clean_preserving_newlines(text)
     if not cleaned:
         return []
@@ -242,8 +246,8 @@ class RAGEngine:
         file_path: str,
         company_names: Optional[List[str]] = None,
         source_name: Optional[str] = None,
-        chunk_size: int = 1100,
-        overlap: int = 200,
+        chunk_size: int = 1800,
+        overlap: int = 250,
     ) -> int:
         """PDF dipnotlarini satir yapisini koruyarak sayfa bazli okur, maskeler, parcalar ve indeksler."""
         path = Path(file_path)
@@ -360,7 +364,7 @@ class RAGEngine:
 
             if page_counts[page] >= 2:
                 continue
-            if note_key and note_counts[note_key] >= 4:
+            if note_key and note_counts[note_key] >= 6:
                 continue
 
             page_counts[page] += 1
